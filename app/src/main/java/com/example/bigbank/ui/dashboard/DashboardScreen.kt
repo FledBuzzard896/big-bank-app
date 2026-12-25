@@ -74,6 +74,16 @@ fun DashboardScreen(
 
     // Диалог пополнения
     if (showTopUpDialog) {
+        val topUpValue = topUpAmount.toDoubleOrNull()
+        val localTopUpError = when {
+            topUpAmount.isBlank() -> null
+            topUpValue == null -> "Введите корректную сумму"
+            topUpValue <= 0.0 -> "Сумма должна быть больше нуля"
+            topUpValue > 100_000_000.0 -> "Максимальная сумма пополнения 100 000 000 ₽"
+            else -> null
+        }
+        val isTopUpValid = localTopUpError == null && topUpAmount.isNotBlank()
+
         AlertDialog(
             onDismissRequest = {
                 if (!topUpState.isLoading) {
@@ -89,16 +99,25 @@ fun DashboardScreen(
                 ) {
                     OutlinedTextField(
                         value = topUpAmount,
-                        onValueChange = {
-                            topUpAmount = it
-                            if (topUpState.error != null) viewModel.resetTopUpState()
+                        onValueChange = { input ->
+                            val normalized = input.replace(',', '.')
+                            if (normalized.matches(Regex("^\\d{0,9}(\\.\\d{0,2})?$"))) {
+                                topUpAmount = normalized
+                                if (topUpState.error != null) viewModel.resetTopUpState()
+                            }
                         },
                         label = { Text("Сумма (₽)") },
                         placeholder = { Text("Например: 5000") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
-                        isError = topUpState.error != null
+                        isError = topUpState.error != null || localTopUpError != null,
+                        supportingText = {
+                            val errorText = topUpState.error ?: localTopUpError
+                            if (errorText != null) {
+                                Text(errorText, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     )
 
                     Row(
@@ -107,21 +126,16 @@ fun DashboardScreen(
                     ) {
                         listOf("500", "1000", "5000").forEach { preset ->
                             OutlinedButton(
-                                onClick = { topUpAmount = preset },
+                                onClick = {
+                                    topUpAmount = preset
+                                    if (topUpState.error != null) viewModel.resetTopUpState()
+                                },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 4.dp)
                             ) {
                                 Text("$preset ₽", maxLines = 1)
                             }
                         }
-                    }
-
-                    if (topUpState.error != null) {
-                        Text(
-                            text = topUpState.error!!,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall
-                        )
                     }
                 }
             },
@@ -131,7 +145,7 @@ fun DashboardScreen(
                 }
                 Button(
                     onClick = confirmClick,
-                    enabled = !topUpState.isLoading && topUpAmount.isNotBlank()
+                    enabled = !topUpState.isLoading && isTopUpValid
                 ) {
                     if (topUpState.isLoading) {
                         CircularProgressIndicator(

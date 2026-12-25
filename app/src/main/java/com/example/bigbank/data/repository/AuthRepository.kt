@@ -14,14 +14,24 @@ class AuthRepository(
     private val transactionDao: TransactionDao
 ) {
     // Регистрация: пользователь, счёт и приветственное зачисление
-    suspend fun register(email: String, password: String, name: String): Result<User> {
+    suspend fun register(
+        email: String,
+        password: String,
+        name: String,
+        phone: String
+    ): Result<User> {
         if (userDao.getUserByEmail(email) != null) {
             return Result.failure(Exception("Пользователь с таким email уже существует"))
         }
 
         val hash = PasswordHasher.hash(password)
         val userId = userDao.insertUser(
-            User(email = email, passwordHash = hash, name = name)
+            User(
+                email = email,
+                passwordHash = hash,
+                name = name,
+                phone = phone
+            )
         )
 
         // Стартовый баланс: 10 000 ₽

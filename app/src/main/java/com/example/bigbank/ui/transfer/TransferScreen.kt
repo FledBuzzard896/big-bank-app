@@ -102,8 +102,15 @@ fun TransferScreen(
                     value = recipient,
                     onValueChange = { input ->
                         val digits = input.filter { it.isDigit() }
-                        if (digits.length <= 10) {
-                            recipient = digits
+                        val normalized = when {
+                            digits.length == 11 && (digits.startsWith("7") || digits.startsWith("8")) -> {
+                                digits.drop(1)
+                            }
+                            digits.length > 10 -> digits.takeLast(10)
+                            else -> digits
+                        }
+                        if (normalized.length <= 10) {
+                            recipient = normalized
                         }
                     },
                     visualTransformation = PhoneVisualTransformation(),

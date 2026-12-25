@@ -19,6 +19,9 @@ import com.example.bigbank.data.database.entities.User
 import com.example.bigbank.utils.NotificationHelper
 import com.example.bigbank.utils.formatMoney
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.Calendar
 import kotlin.math.pow
 import kotlin.math.roundToLong
 
@@ -33,6 +36,12 @@ class BankRepository(
     private val notificationDao: NotificationDao,
     private val notificationHelper: NotificationHelper
 ) {
+
+    // Защита от одновременного двойного погашения кредита
+    private val loanMutex = Mutex()
+
+    // 0.1% в день от суммы платежа
+    private val penaltyRatePerDay = 0.001
 
     // Потоки данных
     fun getAccounts(userId: Long): Flow<List<Account>> = accountDao.getAccountsByUser(userId)
@@ -210,6 +219,13 @@ class BankRepository(
         rate: Double,
         termMonths: Int
     ): Result<Unit> {
+        if (amountInCents <= 0) {
+            return Result.failure(Exception("Сумма вклада должна быть больше нуля"))
+        }
+        if (termMonths <= 0) {
+            return Result.failure(Exception("Некорректный срок вклада"))
+        }
+
         val account = accountDao.getAccountById(accountId)
             ?: return Result.failure(Exception("Счет не найден"))
 
@@ -294,7 +310,10 @@ class BankRepository(
     // Пополнение счёта
     suspend fun topUpBalance(accountId: Long, amountInCents: Long): Result<Unit> {
         if (amountInCents <= 0) {
-            return Result.failure(Exception("Некорректная сумма пополнения"))
+            return Result.failure(Exception("Сумма пополнения должна быть больше нуля"))
+        }
+        if (amountInCents > 100_000_000L * 100) {
+            return Result.failure(Exception("Максимальная сумма пополнения 100 000 000 ₽"))
         }
 
         val account = accountDao.getAccountById(accountId)
@@ -331,6 +350,9 @@ class BankRepository(
     ): Result<Unit> {
         if (amountInCents <= 0) {
             return Result.failure(Exception("Некорректная сумма кредита"))
+        }
+        if (amountInCents > 15_000_000L * 100) {
+            return Result.failure(Exception("Максимальная сумма кредита 15 000 000 ₽"))
         }
         if (termMonths <= 0) {
             return Result.failure(Exception("Некорректный срок кредита"))
@@ -373,14 +395,14 @@ class BankRepository(
         return Result.success(Unit)
     }
 
-    // Погашение кредита
-    suspend fun repayLoan(loan: Loan, accountId: Long): Result<Unit> {
+    // Погашение кредита с защитой от двойного списания и пеней за просрочку
+    suspend fun repayLoan(loan: Loan, accountId: Long): Result<Unit> = loanMutex.withLock {
         if (loan.remainingDebt <= 0L) {
-            return Result.failure(Exception("Кредит уже погашен"))
+            return@withLock Result.failure(Exception("Кредит уже погашен"))
         }
 
         val account = accountDao.getAccountById(accountId)
-            ?: return Result.failure(Exception("Счет не найден"))
+            ?: return@withLock Result.failure(Exception("Счет не найден"))
 
         val monthlyRate = loan.interestRate / 100.0 / 12.0
         val interestPart = (loan.remainingDebt * monthlyRate).roundToLong()
@@ -388,18 +410,39 @@ class BankRepository(
         val isLastPayment = loan.paidMonths + 1 >= loan.termMonths
 
         val principalPart: Long
-        val payment: Long
+        val basePayment: Long
 
         if (isLastPayment) {
             principalPart = loan.remainingDebt
-            payment = principalPart + interestPart
+            basePayment = principalPart + interestPart
         } else {
-            payment = loan.monthlyPayment
-            principalPart = (payment - interestPart).coerceAtLeast(0L)
+            basePayment = loan.monthlyPayment
+            principalPart = (basePayment - interestPart).coerceAtLeast(0L)
         }
 
+        if (basePayment <= 0L) {
+            return@withLock Result.failure(Exception("Некорректный платёж"))
+        }
+
+        val overdueDays = calculateOverdueDays(loan)
+        val penalty = if (overdueDays > 0) {
+            (basePayment * penaltyRatePerDay * overdueDays).roundToLong()
+        } else {
+            0L
+        }
+
+        val payment = basePayment + penalty
+
         if (account.balance < payment) {
-            return Result.failure(Exception("Недостаточно средств для платежа"))
+            return@withLock Result.failure(
+                Exception(
+                    if (penalty > 0) {
+                        "Недостаточно средств для платежа с пеней ${formatMoney(penalty)}"
+                    } else {
+                        "Недостаточно средств для платежа"
+                    }
+                )
+            )
         }
 
         accountDao.updateAccount(account.copy(balance = account.balance - payment))
@@ -417,6 +460,13 @@ class BankRepository(
             )
         }
 
+        val description = buildString {
+            append("Платеж по кредиту. Проценты: ${formatMoney(interestPart)}")
+            if (penalty > 0) {
+                append(", пеня: ${formatMoney(penalty)}")
+            }
+        }
+
         transactionDao.insertTransaction(
             Transaction(
                 accountId = accountId,
@@ -424,16 +474,41 @@ class BankRepository(
                 category = "Кредит",
                 counterparty = "Погашение кредита",
                 type = "LOAN_REPAY",
-                description = "Платеж по кредиту. Проценты: ${formatMoney(interestPart)}"
+                description = description
             )
         )
 
+        val notificationText = buildString {
+            append("Списано ${formatMoney(payment)} в счёт погашения")
+            if (penalty > 0) {
+                append(" (включая пеню ${formatMoney(penalty)})")
+            }
+        }
+
         notificationHelper.notify(
             "Платёж по кредиту",
-            "Списано ${formatMoney(payment)} в счёт погашения"
+            notificationText
         )
 
-        return Result.success(Unit)
+        Result.success(Unit)
+    }
+
+    // Дата следующего платежа
+    private fun calculateNextPaymentDate(loan: Loan): Long {
+        val calendar = Calendar.getInstance()
+        calendar.timeInMillis = loan.startDate
+        calendar.add(Calendar.MONTH, loan.paidMonths + 1)
+        return calendar.timeInMillis
+    }
+
+    // Количество дней просрочки
+    private fun calculateOverdueDays(loan: Loan): Int {
+        val nextPaymentDate = calculateNextPaymentDate(loan)
+        val now = System.currentTimeMillis()
+        if (now <= nextPaymentDate) return 0
+
+        val diff = now - nextPaymentDate
+        return (diff / (1000L * 60 * 60 * 24)).toInt()
     }
 
     // Аннуитетный платёж

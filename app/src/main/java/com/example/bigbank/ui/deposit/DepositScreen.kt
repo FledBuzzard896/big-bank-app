@@ -59,7 +59,10 @@ fun DepositScreen(
     val amountDouble = amount.toDoubleOrNull()
     val amountInCents = if (amountDouble != null) (amountDouble * 100).toLong() else 0L
     val termInt = termMonths.toIntOrNull()
+
     val isBalanceExceeded = amountInCents > currentBalance
+    val isNonPositive = amountDouble != null && amountDouble <= 0
+    val isTermInvalid = termInt == null || termInt <= 0
 
     val expectedIncome = if (amountDouble != null && amountDouble > 0 && termInt != null && termInt > 0) {
         (amountDouble * 100 * (rate / 100.0) * (termInt / 12.0)).roundToLong()
@@ -137,15 +140,27 @@ fun DepositScreen(
 
                     OutlinedTextField(
                         value = amount,
-                        onValueChange = { amount = it },
+                        onValueChange = { input ->
+                            val normalized = input.replace(',', '.')
+                            if (normalized.matches(Regex("^\\d{0,9}(\\.\\d{0,2})?$"))) {
+                                amount = normalized
+                            }
+                        },
                         label = { Text("Сумма (₽)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        isError = isBalanceExceeded,
+                        isError = isBalanceExceeded || isNonPositive,
                         supportingText = {
-                            if (isBalanceExceeded) {
-                                Text("Недостаточно средств на счете", color = MaterialTheme.colorScheme.error)
+                            when {
+                                isBalanceExceeded -> Text(
+                                    "Недостаточно средств на счете",
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                isNonPositive -> Text(
+                                    "Сумма должна быть больше нуля",
+                                    color = MaterialTheme.colorScheme.error
+                                )
                             }
                         }
                     )
@@ -154,11 +169,24 @@ fun DepositScreen(
 
                     OutlinedTextField(
                         value = termMonths,
-                        onValueChange = { termMonths = it },
+                        onValueChange = { input ->
+                            if (input.matches(Regex("^\\d{0,3}$"))) {
+                                termMonths = input
+                            }
+                        },
                         label = { Text("Срок (мес.)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = true,
+                        isError = termMonths.isNotBlank() && isTermInvalid,
+                        supportingText = {
+                            if (termMonths.isNotBlank() && isTermInvalid) {
+                                Text(
+                                    "Срок должен быть больше нуля",
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -189,7 +217,12 @@ fun DepositScreen(
                     Button(
                         onClick = openClick,
                         modifier = Modifier.align(Alignment.End),
-                        enabled = amount.isNotBlank() && expectedIncome > 0 && !isBalanceExceeded && !state.isLoading
+                        enabled = amount.isNotBlank() &&
+                                expectedIncome > 0 &&
+                                !isBalanceExceeded &&
+                                !isNonPositive &&
+                                !isTermInvalid &&
+                                !state.isLoading
                     ) {
                         Text("Открыть")
                     }

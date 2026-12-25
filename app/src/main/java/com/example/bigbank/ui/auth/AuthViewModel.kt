@@ -52,9 +52,9 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
         }
     }
 
-    // Регистрация
-    fun register(email: String, password: String, name: String) {
-        if (email.isBlank() || password.isBlank() || name.isBlank()) {
+    // Регистрация с телефоном
+    fun register(email: String, password: String, name: String, phone: String) {
+        if (email.isBlank() || password.isBlank() || name.isBlank() || phone.isBlank()) {
             _state.value = _state.value.copy(error = "Заполните все поля")
             return
         }
@@ -62,7 +62,7 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
         _state.value = _state.value.copy(isLoading = true, error = null)
 
         viewModelScope.launch {
-            val result = repository.register(email, password, name)
+            val result = repository.register(email, password, name, phone)
             if (result.isSuccess) {
                 _state.value = _state.value.copy(
                     isLoading = false,

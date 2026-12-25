@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.bigbank.utils.PhoneVisualTransformation
 
 @Composable
 fun AuthScreen(
@@ -24,6 +25,7 @@ fun AuthScreen(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
     var showResetDialog by remember { mutableStateOf(false) }
 
     val focusManager = LocalFocusManager.current
@@ -105,6 +107,30 @@ fun AuthScreen(
                 singleLine = true
             )
             Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = phone,
+                onValueChange = { input ->
+                    val digits = input.filter { it.isDigit() }
+                    val normalized = when {
+                        digits.length == 11 && (digits.startsWith("7") || digits.startsWith("8")) -> {
+                            digits.drop(1)
+                        }
+                        digits.length > 10 -> digits.takeLast(10)
+                        else -> digits
+                    }
+                    if (normalized.length <= 10) {
+                        phone = normalized
+                    }
+                },
+                label = { Text("Телефон") },
+                visualTransformation = PhoneVisualTransformation(),
+                placeholder = { Text("+7 (999) 000-00-00") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Spacer(modifier = Modifier.height(8.dp))
         }
 
         OutlinedTextField(
@@ -150,7 +176,7 @@ fun AuthScreen(
                 onClick = {
                     focusManager.clearFocus()
                     if (state.isRegisterMode) {
-                        viewModel.register(email, password, name)
+                        viewModel.register(email, password, name, phone)
                     } else {
                         viewModel.login(email, password)
                     }

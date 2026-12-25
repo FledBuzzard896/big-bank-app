@@ -60,10 +60,13 @@ class DashboardViewModel(
     fun topUp(amountRub: String) {
         val amountDouble = amountRub.toDoubleOrNull()
         if (amountDouble == null || amountDouble <= 0) {
-            _topUpState.value = TopUpUiState(error = "Введите корректную сумму")
+            _topUpState.value = TopUpUiState(error = "Введите сумму больше нуля")
             return
         }
-
+        if (amountDouble > 100_000_000.0) {
+            _topUpState.value = TopUpUiState(error = "Максимальная сумма пополнения 100 000 000 ₽")
+            return
+        }
         val account = accounts.value.firstOrNull()
         if (account == null) {
             _topUpState.value = TopUpUiState(error = "Счет не найден")

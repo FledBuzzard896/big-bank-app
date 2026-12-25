@@ -209,6 +209,7 @@ fun LoanScreen(
             items(loans) { loan ->
                 LoanCard(
                     loan = loan,
+                    isRepaying = state.isLoading,
                     onRepay = {
                         defaultAccount?.let { viewModel.repayLoan(loan, it.id) }
                     }
@@ -221,13 +222,14 @@ fun LoanScreen(
 @Composable
 private fun LoanCard(
     loan: Loan,
+    isRepaying: Boolean,
     onRepay: () -> Unit
 ) {
     val monthlyRate = loan.interestRate / 100.0 / 12.0
     val interestPart = (loan.remainingDebt * monthlyRate).roundToLong()
     val isLastPayment = loan.paidMonths + 1 >= loan.termMonths
 
-    val payment = if (isLastPayment) {
+    val basePayment = if (isLastPayment) {
         loan.remainingDebt + interestPart
     } else {
         loan.monthlyPayment
@@ -238,6 +240,21 @@ private fun LoanCard(
     calendar.add(Calendar.MONTH, loan.paidMonths + 1)
     val nextPaymentDate = calendar.timeInMillis
     val isEarly = System.currentTimeMillis() < nextPaymentDate
+
+    val overdueDays = if (isEarly) {
+        0
+    } else {
+        ((System.currentTimeMillis() - nextPaymentDate) / (1000L * 60 * 60 * 24)).toInt()
+    }
+
+    // 0.1% в день от суммы платежа
+    val penalty = if (overdueDays > 0) {
+        (basePayment * 0.001 * overdueDays).roundToLong()
+    } else {
+        0L
+    }
+
+    val totalToPay = basePayment + penalty
 
     val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
     val nextDateString = dateFormat.format(Date(nextPaymentDate))
@@ -284,8 +301,23 @@ private fun LoanCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline
             )
+
+            if (overdueDays > 0) {
+                Text(
+                    text = "Просрочено на $overdueDays дн.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Пеня: ${formatMoney(penalty)}",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
             Text(
-                "К оплате: ${formatMoney(payment)}",
+                "К оплате: ${formatMoney(totalToPay)}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.tertiary
             )
@@ -294,12 +326,19 @@ private fun LoanCard(
 
             Button(
                 onClick = repayClick,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isRepaying
             ) {
                 Text(
                     when {
-                        isLastPayment -> "Погасить полностью"
+                        isRepaying -> "Обработка..."
+                        isLastPayment -> if (overdueDays > 0) {
+                            "Погасить полностью с пеней"
+                        } else {
+                            "Погасить полностью"
+                        }
                         isEarly -> "Оплатить досрочно"
+                        overdueDays > 0 -> "Оплатить с пеней"
                         else -> "Оплатить платеж"
                     }
                 )
